@@ -10,15 +10,17 @@ output:
 
 # Purpose and scope
 
-This self-contained tutorial follows the manuscript's **Overview of Virtual Fence Data Processing Pipeline** (Fig. 3): (1) study design and data inspection; (2) spatial and temporal filtering, separate preparation of cue and position data, quality control, and temporal standardization; and (3) simple analyses. It covers the two formats illustrated in manuscript Table 1B and 1C. The code uses **synthetic data**, not actual animal observations, and runs without access to a manufacturer's export. All example thresholds are illustrative and require justification for real studies.
+This tutorial follows the manuscript's **Overview of Virtual Fence Data Processing Pipeline** (Fig. 3): (1) study design and data inspection; (2) spatial and temporal filtering, separate preparation of cue and position data, quality control, and temporal standardization; and (3) simple analyses. It covers the two formats illustrated in manuscript Table 1B and 1C. The code uses **synthetic data**, not actual animal observations, and runs without access to a manufacturer's export. All example thresholds are illustrative and require justification for real studies.
 
-The tutorial produces: a data-quality audit, cue counts and success ratios by animal/day, a position dataset for spatial analyses, and containment estimates. It does **not** fit an inferential model; the appropriate model (if any) depends on experimental design and research objectives.
+The tutorial produces: a data-quality audit, cue counts and success ratios by animal/day, a position dataset for spatial analyses, and containment estimates. It does **not** fit inferential models; the appropriate model (if any) depends on experimental design and research objectives.
+
+Where applicable, we will demonstrate multiple (mostly redundant) methods to display the use of multiple packages, and allow users to select the workflow that best aligns with their skills and preferences. These alternative workflows include the `amt` and/or `atlastools` alongside the basic approach that relies primarily on `dplyr`.
 
 
 # 1. Setup and study design
 
 ```{r setup, message=FALSE, warning=FALSE, results = 'hide'}
-packages_needed <- c("dplyr", "tidyr", "lubridate", "ggplot2", "sf", "tibble")
+packages_needed <- c("dplyr", "tidyr", "lubridate", "ggplot2", "sf", "tibble", "atlastools", "amt")
 lapply(packages_needed, library, character.only = TRUE)
 ```
 
@@ -215,6 +217,25 @@ plot(sf::st_geometry(study_area), border = "grey60")
 plot(sf::st_geometry(pasture), add = TRUE, border = "darkgreen", lwd = 2)
 plot(message_separated_sf, add = TRUE)
 ```
+## 2.1 Alternate Approach using `atlastools`
+
+```{r}
+# TIME-BINNED
+tb_filtered_atl <- atlastools::atl_filter_bounds(
+  data = time_binned,
+  x = "x",
+  y = "y",
+  sf_polygon = study_area,
+  remove_inside = FALSE)
+
+# MESSAGE-SEPARATED
+ms_filtered_atl <- atlastools::atl_filter_bounds(
+  data = message_separated,
+  x = "x",
+  y = "y",
+  sf_polygon = study_area,
+  remove_inside = FALSE)
+```
 
 
 # 3. Working with Cue Data
@@ -377,6 +398,47 @@ bind_rows(
     y = "Frequency") +
   theme_minimal()
 ```
+#### 4.1.1.1 Alternate intervals inspection using `amt`
+
+The `amt::summarize_sampling_rate()` function is particularly appropriate here. It provides a concise numerical summary of sampling intervals, complementing the histograms you already produce. You can see there is a `check_duplicates` argument. This argument is set to `FALSE` because it only checks for duplicate timestamps, whereas `amt::flag_duplicates()` is a more robust approach, and is explored later.
+
+```{r echo=FALSE, message=FALSE}
+# Alternative sampling interval diagnostics using amt.
+
+# TIME-BINNED: create a track object.
+tb_track <- tb_positions %>%
+  sf::st_drop_geometry() %>%
+  amt::make_track(
+    x, y, timestamp,
+    crs = 32612,
+    all_cols = TRUE,
+    check_duplicates = FALSE)
+
+# Summarize sampling intervals by animal.
+amt::summarize_sampling_rate_many(
+  tb_track,
+  cols = "animal_id",
+  time_unit = "min")
+
+
+# MESSAGE-SEPARATED: create a track object using
+# actual GPS acquisition timestamps.
+ms_track <- ms_positions %>%
+  sf::st_drop_geometry() %>%
+  amt::make_track(
+    x, y, position_timestamp,
+    crs = 32612,
+    all_cols = TRUE,
+    check_duplicates = FALSE)
+
+# Summarize sampling intervals by animal.
+amt::summarize_sampling_rate_many(
+  ms_track,
+  cols = "animal_id",
+  time_unit = "min")
+```
+
+
 ### 4.1.2 Identify duplicate positions
 
 Notice that the message-separated position histogram may contain numerous zero-minute intervals. These arise when multiple messages reference the same GPS acquisition timestamp, even though their message timestamps differ. We now quantitatively summarize observations that have identical coordinates to the immediately preceding observation from the same animal. For message-separated data, we additionally require identical GPS acquisition timestamps. This provides stronger evidence that the same position was reported more than once. Rather than simply counting duplicated rows, we will summarize the length of consecutive sequences of identical positions, including the original observation. For example, a sequence length of 3 means one original observation followed by two repeats.
@@ -427,7 +489,6 @@ ms_repeat_table <- ms_positions %>%
 
 print(ms_repeat_table)
 ```
-
 ### 4.1.3 Remove duplicate positions
 
 In message-separated data, if all repeat positions are produced by a certain message type (e.g., cue messages), those message types can simply be removed. Otherwise, we can retain the first observation in each sequence and remove subsequent repeats (regardless of message type); that is what we do in the current example. After removing duplicates, we can see that more positions are ultimately retained in the message-separated dataset, because when cue-associated positions occur within their own rows, and contain unique fixes, they effectively increase the temporal resolution of the data.
@@ -447,6 +508,35 @@ ms_positions <- ms_positions %>%
 tibble(
   format = c("Time-binned", "Message-separated"),
   n_retained_positions = c(nrow(tb_positions), nrow(ms_positions)))
+```
+
+#### 4.1.3.1 Alternate inspection/removal of duplicate positions with `amt`
+
+The function `amt::flag_duplicates()` identifies observations within a specified temporal tolerance as duplicates. If actual GPS fix timestamps are available, reused fixes will have idential timestamps and the temporal threshold (argument `gamma`) can be set to zero. If the function identifies any duplicates it will flag the positions with the higher HDOP/error metric. It adds a logical column called `duplicate_` without automatically removing observations. Again, `gamma = 0` specifies exact timestamp duplication rather than a broader temporal tolerance. This is useful only if you have access to actual GPS fix timestamps, such as in our message-separated dataset example, but not for our time-binned dataset.
+
+
+```{r}
+# MESSAGE-SEPARATED: flag duplicate GPS fix timestamps.
+ms_duplicates_amt <- ms_track %>%
+  group_by(animal_id) %>%
+  group_modify(~ amt::flag_duplicates(
+    .x,
+    gamma = 0,
+    time_unit = "secs",
+    DOP = "horizontal_error_m")) %>%
+  ungroup()
+
+# Summarize the number of flagged duplicates per animal.
+ms_duplicates_amt %>%
+  group_by(animal_id) %>%
+  summarise(
+    n_duplicates = sum(duplicate_, na.rm = TRUE),
+    .groups = "drop")
+
+# Remove flagged observations.
+ms_clean_amt <- ms_duplicates_amt %>%
+  filter(!duplicate_)
+
 ```
 
 ### 4.1.4 Reinspect GPS fix intervals after removing repeats
@@ -499,7 +589,7 @@ bind_rows(
 
 ## 4.2 Inspect and remove unrealistic steps/locations
 
-Calculate speed between consecutive fixes in a **projected CRS**. A large speed can indicate a faulty point, but it can also reflect a genuine movement or a long gap. To illustrate an isolated GPS spike, we flag a location only when **both** its incoming and outgoing step speeds exceed the chosen threshold. In this example, we use 0.2 m/s as a speed threshold to capture a simulated erroneous point. Because our simulated pasture is small, we have to use a speed threshold much lower than would normally be appropriate. Generally a threshold of 3-5 m/s is more approprite. This is a simplified screening rule, not a general-purpose telemetry error filter. Inspect flagged points and tracks before removal. This step would be the same for both dataset types, but we  include code for both, despite redundancy.
+Calculate speed between consecutive fixes in a **projected CRS**. A large speed can indicate a faulty point, but it can also reflect a genuine movement or a long gap. To illustrate an isolated GPS spike, we flag a location only when **both** its incoming and outgoing step speeds exceed the chosen threshold. In this example, we use 0.2 m/s as a speed threshold to capture a simulated erroneous point. Because our simulated pasture is small, we have to use a speed threshold much lower than would normally be appropriate. Generally a threshold of 3-5 m/s is more appropriate. This is a simplified screening rule, not a general-purpose telemetry error filter. Inspect flagged points and tracks before removal. This step would be the same for both dataset types, but we  include code for both, despite redundancy.
 
 ```{r speed-screen, warning=FALSE}
 # We use a low m/s threshold to comply with our simulated points
@@ -568,6 +658,57 @@ plot(ms_positions, add = TRUE)
 # Notice the point that has been removed?
 ```
 
+### 4.2.1 Alternate Speed Filtering with `atlastools`
+
+The `atl_get_speed()` function calculates incoming or outgoing speeds using coordinates and timestamps expressed in Unix seconds. It can therefore replace much of your manual step-length and speed calculation code while retaining the same spike-screening logic. It is still recommended to process each animal separately.
+
+```{r}
+# TIME-BINNED
+tb_speed_atl <- tb_positions %>%
+  mutate(time_s = as.numeric(timestamp)) %>% # atl_get_speed() expects numeric timestamps expressed in seconds
+  arrange(animal_id, time_s) %>% # This ensures chronological ordering within each animal 
+  group_by(animal_id) %>%
+  group_modify(~ mutate( # We use group_by and group_modify again to run the function for each animal
+    .x,
+    speed_in = atlastools::atl_get_speed(
+      # alt_get_speed only calculates speed, we still have to define the new columns
+      .x, x = "x", y = "y", time = "time_s", type = "in"),
+    speed_out = atlastools::atl_get_speed(
+      .x, x = "x", y = "y", time = "time_s", type = "out"))) %>%
+  ungroup() %>%
+  mutate(likely_spike = coalesce( # Here we apply our selected speed threshold
+    speed_in > limit_m_s & speed_out > limit_m_s, FALSE))
+
+
+# MESSAGE-SEPARATED
+ms_speed_atl <- ms_positions %>%
+  mutate(time_s = as.numeric(position_timestamp)) %>% # atl_get_speed() expects numeric timestamps expressed in seconds
+  arrange(animal_id, time_s) %>% # This ensures chronological ordering within each animal 
+  group_by(animal_id) %>%
+  group_modify(~ mutate( # We use group_by and group_modify again to run the function for each animal
+    .x,
+    speed_in = atlastools::atl_get_speed(
+      # alt_get_speed only calculates speed, we still have to define the new columns
+      .x, x = "x", y = "y", time = "time_s", type = "in"),
+    speed_out = atlastools::atl_get_speed(
+      .x, x = "x", y = "y", time = "time_s", type = "out"))) %>%
+  ungroup() %>%
+  mutate(likely_spike = coalesce( # Here we apply our selected speed threshold
+    speed_in > limit_m_s & speed_out > limit_m_s, FALSE))
+
+
+# Summarize flagged positions by data format.
+bind_rows(
+  tb_speed_atl %>% mutate(format = "Time-binned"),
+  ms_speed_atl %>% mutate(format = "Message-separated")) %>%
+  group_by(format) %>%
+  summarise(
+    n_flagged = sum(likely_spike),
+    percent_flagged = 100 * mean(likely_spike),
+    .groups = "drop")
+```
+
+
 # 5. Position-Based Analyses
 
 The next steps will depend on your analytical goals. If you intend to conduct analyses compatible with or related to modeled utilization-distributions (UD's), then you can proceed to construct a UD. Popular methods include a dynamic brownian bridge (dBBMM), which is available through the `move` package. Alternatively, continuous time movement models are available in the ctmm package. In the manuscript we demonstrate both a UD from both `move::brownian.bridge.dyn()` and `ctmm::occurence()` (Fig. 1 and Fig. 5). We will not further demonstrate the use of these methods within this tutorial. Both a dBBMM and a CTMM can accommodate data that is relatively irregular in time, and can incorporate GPS error values, meaning further pre-processing may not be necessary. However, significant temporal irregularity and extreme error estimates can sometimes still present issues when creating these movement models. Online resources for these packages are abundant.
@@ -625,6 +766,46 @@ ms_positions_15m <- ms_positions_clean %>%
 tibble::tibble(n_fixes = nrow(ms_positions_15m))
 ```
 
+### 5.2.1 Alternate re-sampling with `atlastools` and `amt`?
+
+The `atlastools` package is optimized for high throughput data with high temporal resolution. Thus, its functionality is aimed at either subsampling (retaining only one observed position within uniform time intervals that ordinarily contain multiple positions) or aggregation (modeling a new position that is representative of each time interval, such as by averaging all the points within that interval). However, for virtual fence data, temporal irregularity, rather than consistently short intervals is the primary challenge. In this case `atl_thin_data()` will often fail with the error `thin_data: diff time < interval asked!`, indicating that gaps in the data greater than the resampling interval exist.
+
+What about `amt`? The function `amt::track_resample()` is ideal for resampling with this type of data. Additionally, the `tolerance` arguments allows us to specify how lenient each interval can be from the last retained GPS fix. In this example we use a 15-min resampling rate and 2-min tolerance, meaning that a gap of 17 minutes will be allowed, rather than creating a strict 15-min time bin that may be empty. A gap of 18 minutes, however, would prompt a new "burst" and `amt` would look for the next GPS fix to restart the sampling window. If the tolterance is non-zero, time bins are not globally anchored as in our method above, and they are relative to the last retained fix, meaning they can "drift" rather than remaining strictly uniform.
+
+
+```{r}
+# Alternative temporal standardization using amt.
+ms_track_clean <- ms_positions_clean %>%
+  amt::make_track( # Create a track object from cleaned positions.
+    x, y, position_timestamp,
+    crs = 32612,
+    all_cols = TRUE,
+    check_duplicates = FALSE)
+
+# Resample to 15-minute intervals with a 2-minute tolerance.
+ms_positions_amt_15m <- ms_track_clean %>%
+  group_by(animal_id) %>%
+  group_modify(~ amt::track_resample( # Resampling is performed independently for each animal
+    .x,
+    rate = lubridate::minutes(15),
+    tolerance = lubridate::minutes(2))) %>%
+  ungroup()
+
+# Restore track class and attributes lost by group_modify
+ms_positions_amt_15m <- amt::make_track(
+  ms_positions_amt_15m,
+  x_, y_, t_,
+  crs = 32612,
+  all_cols = TRUE,
+  check_duplicates = FALSE)
+
+# Summarize sampling intervals by animal.
+amt::summarize_sampling_rate_many(
+  ms_positions_amt_15m,
+  cols = "animal_id",
+  time_unit = "min")
+```
+
 ## 5.3 Virtual fence analyses
 
 For spatial analyses, reference each fix against the **virtual pasture active at that time**. Our example has one pasture throughout the study. Some VF systems do not allow for exporting of virtual pasture polygons, in which case manual geo-referencing may be necessary. Other manufactures include a .csv of all used virtual pastures along with primary data export. These will need to be converted to spatial polygons. After this, join positions to a timestamped pasture history before spatial calculations. 
@@ -679,10 +860,10 @@ print(ms_boundary_daily)
 
 The manuscript also describes other responses that can be derived from collar data. These require further processing, additional assumptions, or covariates, and are **not implemented** in this introductory tutorial:
 
-- **Movement:** step length, travel distance per unit time, velocity, turning angle, and path tortuosity. Gaps and irregular fix intervals require particular attention.
+- **Movement:** step length, travel distance per unit time, velocity, turning angle, and path straightness/tortuosity. Gaps and irregular fix intervals require particular attention. The `amt` package can be used for point/step-based metrics, while similar movement metrics can be also be extracted from a fitted movement process with `ctmm`.
 - **Distribution:** point-density maps, distribution evenness, utilization distributions (UDs), and behavior-specific space use when validated activity classifications are available.
-- **Habitat selection:** resource selection functions (RSFs), step selection functions (SSFs), and integrated SSFs (iSSFs), including appropriately defined available habitat or alternative steps.
+- **Habitat selection:** resource selection functions (RSFs), step selection functions (SSFs), and integrated SSFs (iSSFs), including appropriately defined available habitat or alternative steps. Complete workflows are available through the `amt` package. For specialized RSFs, models can be fit using `glmmTMB` per Muff et al. (2019; doi: 10.1111/1365-2656.13087), or potentially `ctmm` per Alston et al. (2023; doi: 10.1111/2041-210X.14025).
 - **Virtual fence learning:** time to enter a newly accessible area after a boundary shift, and changes in cue frequency or success ratio over time.
-- **Social association:** herd-level mean pairwise distance, requiring synchronized fixes across animals and adequate concurrent collar coverage.
+- **Social association:** herd-level mean pairwise distance or distance-threshold based analyses, both requiring semi-synchronized fixes across animals and adequate concurrent collar coverage.
 
 All of these analyses depend on whether observations represent **new acquisitions**, reused stored locations, or model-estimated positions. GPS occurrence alone does not establish grazing behavior.
