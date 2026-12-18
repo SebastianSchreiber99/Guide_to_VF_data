@@ -17,14 +17,14 @@ The tutorial produces: a data-quality audit, cue counts and success ratios by an
 Where applicable, we will demonstrate multiple (mostly redundant) methods to display the use of multiple packages, and allow users to select the workflow that best aligns with their skills and preferences. These alternative workflows include the `amt` and/or `atlastools` alongside the basic approach that relies primarily on `dplyr`.
 
 
-# 1. Setup and study design
+# Setup and study design
 
 ```{r setup, message=FALSE, warning=FALSE, results = 'hide'}
 packages_needed <- c("dplyr", "tidyr", "lubridate", "ggplot2", "sf", "tibble", "atlastools", "amt")
 lapply(packages_needed, library, character.only = TRUE)
 ```
 
-## 1.1 Define study boundaries and key decisions
+## Define study boundaries and key decisions
 
 For a real deployment, replace the example pasture with the **correct exported virtual-pasture polygon for each grazing period**. Use a local metric coordinate reference system (CRS) for distance calculations. Here, UTM zone 12N (EPSG:32612) is appropriate for our *hypothetical* Utah location. A 100-m buffer is used for **initial plausibility filtering**.
 
@@ -50,7 +50,7 @@ study_area <- sf::st_buffer(pasture, dist = 100)
 
 **For real files:** Import a CSV with `read.csv("collar_export.csv")`; combine exports from multiple months using `dplyr::bind_rows()`; import boundaries with `sf::st_read("pastures.gpkg")`, `sf::st_read("pastures.kml")`, or `sf::st_read("pastures.shp")`; and ancillary data (experimental treatments, animal visual IDs, etc.).
 
-## 1.2 Simulated tracks and cue events
+## Simulated tracks and cue events
 
 The following generates simple movement paths for two collars. Both export formats (time-binned and message-separated) are constructed from the same underlying simulated positions, so their differences are easier to visualize. These are just **examples**, and not manufacturer specific. Again, all of this code is used to generate simulated collar data for use later in the tutorial. None of this code is necessarily applicable to your actual data export
 
@@ -148,7 +148,7 @@ message_separated <- bind_rows(routine_messages, cue_messages) %>%
 ```
 
 
-## 1.3 Compare the two data formats
+## Compare the two data formats
 
 Now that we have simulated a few rows of data, let's see what that looks like in either message-separated and time-binned format. Remember that this does not apply if your data is position only. In that case, data will likely contain columns for animal_ID, latitude, longitude, and a timestamp, but no indication of cue delivery.
 
@@ -168,7 +168,7 @@ message_separated %>%
 ```
 
 
-# 2. Initial Spatial and Temporal Filtering
+# Initial Spatial and Temporal Filtering
 
 After initial inspection of data structure, we can filter data to the general spatial and temporal extent of our study. To do so, we must ensure the object is a spatial points object, and that datetime is correctly parsed or codified. If you have windows of time you need to exclude, such as animal handling periods, wait to do so until after other cleaning and pre-processing steps have been completed to avoid introducing artificial gaps in the data that could be otherwise treated as missing.
 
@@ -217,7 +217,7 @@ plot(sf::st_geometry(study_area), border = "grey60")
 plot(sf::st_geometry(pasture), add = TRUE, border = "darkgreen", lwd = 2)
 plot(message_separated_sf, add = TRUE)
 ```
-## 2.1 Alternate Approach using `atlastools`
+## Alternate Approach using `atlastools`
 
 ```{r}
 # TIME-BINNED
@@ -238,7 +238,7 @@ ms_filtered_atl <- atlastools::atl_filter_bounds(
 ```
 
 
-# 3. Working with Cue Data
+# Working with Cue Data
 
 Cue counts are analyzed separately from GPS positions. **Do not remove cue messages merely because their attached coordinates are reused or inaccurate**: a cue can be a valid event even if its position is stale. For time-binned data, the cue columns already contain counts. For message-separated data, each audio or electrical message is a separate event. These examples assume complete cue reporting; real transmission losses may make apparently empty periods *unknown*, rather than true zeros.
 
@@ -257,7 +257,7 @@ message_separated_cues <- message_separated_sf %>%
 head(message_separated_cues)
 ```
 
-## 3.1 Summarize by animal and temporal units
+## Summarize by animal and temporal units
 
 These analyses necessitate aggregating and summarizing cue data by units of time (hourly, daily, etc.). More details provided in the manuscript in subsection *Cue-Count-Based Analyses*. Time bins for which an animal receives no cues will contain a zero for that animal. The appropriate level of aggregation balances zero inflation risk with temporal resolution. Time-binned data will have a theoretical lower bound equal to the intended sampling interval, but message-separated data will not. However, using temporal resolution similar to the sampling interval will likely produce data where non-zero values are relatively rare. Overly course temporal resolution can reduce statistical power and preclude inference at finer temporal scales, but this will depend on the length of the study and the research questions. Some studes have used 1-hour time bins to capture finer resolution temporal trends, but daily aggregation is more common. For this tutorial, we will use **daily** bins for readability. For time-binned exports, **sum the count columns**. For message-separated exports, **count the cue messages**. The simulated electrical events are escalation events, so the number of audio interactions is the number of audio messages, not the sum of audio and electrical messages.
 
@@ -283,7 +283,7 @@ head(tb_cue_daily)
 head(ms_cue_daily) # This data frame does not include zeros for animal-days with no cues
 ```
 
-## 3.2 Ensure zero retention
+## Ensure zero retention
 
 An animal with no cues on a monitored day should have a **zero**, not a missing row. We construct all combinations of known study animals and study days. This is valid only for periods when collars were active and cue reporting was sufficiently complete. In actual studies, create the grid from an animal-specific deployment/coverage schedule rather than assuming every animal was observed every day.
 
@@ -308,7 +308,7 @@ head(ms_cue_daily)
 
 ```
 
-## 3.3 Calculating cue rates and success ratio
+## Calculating cue rates and success ratio
 
 Animals’ responsiveness to auditory cues can be calculated as a ratio. Virtual fence user interfaces often report a simple auditory-electrical cue ratio, but electrical cues are a conditional subset of auditory cues, and this ratio has a lower bound of 0.5. Thus, responsiveness is better modeled as “success ratio” (i.e., audio only ratio) which describes the ratio of “successes” (auditory cues that do not escalate into an electrical cue) to total interactions with the virtual fence (total auditory cues). Because we chose daily aggregation, cue counts are in terms of **cues per animal per day**. Success ratio assumes each electrical cue represents an escalation of one auditory cue and that the export records both event types completely. A day (or whatever temporal unit of aggregation is used) with zero audio interactions has an **undefined** success ratio, not 100% success. Check each manufacturer's cue sequence and definitions before applying this formula.
 
@@ -327,7 +327,7 @@ print(tb_cue_results)
 print(ms_cue_results)
 ```
 
-# 4. Creating a Position Dataset
+# Creating a Position Dataset
 
 The position workflow differs from the cue workflow. Let's create a position dataset under a new name to reflect this divergence.
 
@@ -340,11 +340,11 @@ ms_positions <- message_separated_sf
 
 ```
 
-## 4.1 Inspect temporal uniformity and search for position re-use
+## Inspect temporal uniformity and search for position re-use
 
-Some devices will re-use a stored position in multiple consecutive messages (i.e., rows of data) without collecting a new fix. If data contains separate message and position timestamps (such as our message-separated dataset example), this is simple to discern by looking for messages (i.e., rows of data) with the same animal_ID, coordinates, and position timestamp. If datasets do not reveal separate position and message timestamps, look for consecutive messages (i.e., rows of data) with the same animal_ID and identical coordinates. These suggest but do not definitively prove position re-use. For illustration, we flag and remove consecutive exact coordinate repeats; this can also discard genuine stationary observations. The likelihood of this depends on both position specifcity (number of decimals the original lat/lon reported) and the magnitude of typical GPS fix error. Re-used positions should be removed from the dataset. Both before and after removing duplicates, use histograms to visually inspect the fixrate of the data (such as in Fig. 2 and Fig. 3 of the manuscript). See manuscript for more details on interpreting these histograms. Large gaps may indicate lost transmissions or reduced sampling, while very short intervals may reflect event-triggered reporting.
+Some devices will re-use a stored position in multiple consecutive messages (i.e., rows of data) without collecting a new fix. If data contains separate message and position timestamps (such as our message-separated dataset example), this is simple to discern by looking for messages (i.e., rows of data) with the same animal_ID, coordinates, and position timestamp. If datasets do not reveal separate position and message timestamps, look for consecutive messages (i.e., rows of data) with the same animal_ID and identical coordinates. These suggest but do not definitively prove position re-use. For illustration, we flag and remove consecutive exact coordinate repeats; this can also discard genuine stationary observations. The likelihood of this depends on both position specifcity (number of decimals the original lat/lon reported) and the magnitude of typical GPS fix error. Re-used positions should be removed from the dataset. Both before and after removing duplicates, use histograms to visually inspect the fixrate of the data (such as in Fig. 1 and Fig. 2 of the manuscript). See manuscript for more details on interpreting these histograms. Large gaps may indicate lost transmissions or reduced sampling, while very short intervals may reflect event-triggered reporting.
 
-### 4.1.1 Inspect message and position timestamp intervals
+### Inspect message and position timestamp intervals
 
 For our time-binned data example, we can only calculate intervals between reported timestamps, because a distinct 'fix time' is not given. For message-separated data, we can separately examine intervals between messages and between the actual GPS position timestamps.
 
@@ -398,7 +398,8 @@ bind_rows(
     y = "Frequency") +
   theme_minimal()
 ```
-#### 4.1.1.1 Alternate intervals inspection using `amt`
+
+### Alternate intervals inspection using `amt`
 
 The `amt::summarize_sampling_rate()` function is particularly appropriate here. It provides a concise numerical summary of sampling intervals, complementing the histograms you already produce. You can see there is a `check_duplicates` argument. This argument is set to `FALSE` because it only checks for duplicate timestamps, whereas `amt::flag_duplicates()` is a more robust approach, and is explored later.
 
@@ -439,7 +440,7 @@ amt::summarize_sampling_rate_many(
 ```
 
 
-### 4.1.2 Identify duplicate positions
+### Identify duplicate positions
 
 Notice that the message-separated position histogram may contain numerous zero-minute intervals. These arise when multiple messages reference the same GPS acquisition timestamp, even though their message timestamps differ. We now quantitatively summarize observations that have identical coordinates to the immediately preceding observation from the same animal. For message-separated data, we additionally require identical GPS acquisition timestamps. This provides stronger evidence that the same position was reported more than once. Rather than simply counting duplicated rows, we will summarize the length of consecutive sequences of identical positions, including the original observation. For example, a sequence length of 3 means one original observation followed by two repeats.
 
@@ -489,7 +490,7 @@ ms_repeat_table <- ms_positions %>%
 
 print(ms_repeat_table)
 ```
-### 4.1.3 Remove duplicate positions
+### Remove duplicate positions
 
 In message-separated data, if all repeat positions are produced by a certain message type (e.g., cue messages), those message types can simply be removed. Otherwise, we can retain the first observation in each sequence and remove subsequent repeats (regardless of message type); that is what we do in the current example. After removing duplicates, we can see that more positions are ultimately retained in the message-separated dataset, because when cue-associated positions occur within their own rows, and contain unique fixes, they effectively increase the temporal resolution of the data.
 
@@ -510,7 +511,7 @@ tibble(
   n_retained_positions = c(nrow(tb_positions), nrow(ms_positions)))
 ```
 
-#### 4.1.3.1 Alternate inspection/removal of duplicate positions with `amt`
+### Alternate inspection/removal of duplicate positions with `amt`
 
 The function `amt::flag_duplicates()` identifies observations within a specified temporal tolerance as duplicates. If actual GPS fix timestamps are available, reused fixes will have idential timestamps and the temporal threshold (argument `gamma`) can be set to zero. If the function identifies any duplicates it will flag the positions with the higher HDOP/error metric. It adds a logical column called `duplicate_` without automatically removing observations. Again, `gamma = 0` specifies exact timestamp duplication rather than a broader temporal tolerance. This is useful only if you have access to actual GPS fix timestamps, such as in our message-separated dataset example, but not for our time-binned dataset.
 
@@ -539,13 +540,13 @@ ms_clean_amt <- ms_duplicates_amt %>%
 
 ```
 
-### 4.1.4 Reinspect GPS fix intervals after removing repeats
+### Reinspect GPS fix intervals after removing repeats
 
 Finally, we recalculate intervals between the retained observations. This allows us to assess whether the distribution of GPS sampling intervals becomes more consistent after removing reused positions. At this stage, use only position timestamp fixrates, to visualize the uniformity of the underlying fix collection process. Whether or not irregular data is a problem that needs to be addressed will depend on downstream analyses.
 
-The resulting message-separated histogram demonstrates that after removing duplicate positions and using position timestamps rather than message timestamps, the remaining data is uniform in time. This will not always be the case. See Fig. 2 in the manuscript for a real-data example.
+The resulting message-separated histogram demonstrates that after removing duplicate positions and using position timestamps rather than message timestamps, the remaining data is uniform in time. This will not always be the case. See Fig. 1 in the manuscript for a real-data example.
 
-The resulting time-binned histogram demonstrates that, after removing duplicate positions, the remaining data is mostly uniform in time. A few exceptions exist where true fixrate is 30 min rather than 15 min. This reveals that a few 15-min bins are now "skipped" because they likely re-used old positions. This general pattern will not always be the case. See Fig. 3 in the manuscript for a real-data example. If fixrates appear to exactly align with uniform time bins (such as the simulated example in this tutorial), it is possible that the collar artificially assigns its positions to regularly sent messages, despite being collected irregularly.
+The resulting time-binned histogram demonstrates that, after removing duplicate positions, the remaining data is mostly uniform in time. A few exceptions exist where true fixrate is 30 min rather than 15 min. This reveals that a few 15-min bins are now "skipped" because they likely re-used old positions. This general pattern will not always be the case. See Fig. 2 in the manuscript for a real-data example. If fixrates appear to exactly align with uniform time bins (such as the simulated example in this tutorial), it is possible that the collar artificially assigns its positions to regularly sent messages, despite being collected irregularly.
 
 
 ```{r}
@@ -587,7 +588,7 @@ bind_rows(
   theme_minimal()
 ```
 
-## 4.2 Inspect and remove unrealistic steps/locations
+## Inspect and remove unrealistic steps/locations
 
 Calculate speed between consecutive fixes in a **projected CRS**. A large speed can indicate a faulty point, but it can also reflect a genuine movement or a long gap. To illustrate an isolated GPS spike, we flag a location only when **both** its incoming and outgoing step speeds exceed the chosen threshold. In this example, we use 0.2 m/s as a speed threshold to capture a simulated erroneous point. Because our simulated pasture is small, we have to use a speed threshold much lower than would normally be appropriate. Generally a threshold of 3-5 m/s is more appropriate. This is a simplified screening rule, not a general-purpose telemetry error filter. Inspect flagged points and tracks before removal. This step would be the same for both dataset types, but we  include code for both, despite redundancy.
 
@@ -658,7 +659,7 @@ plot(ms_positions, add = TRUE)
 # Notice the point that has been removed?
 ```
 
-### 4.2.1 Alternate Speed Filtering with `atlastools`
+### Alternate Speed Filtering with `atlastools`
 
 The `atl_get_speed()` function calculates incoming or outgoing speeds using coordinates and timestamps expressed in Unix seconds. It can therefore replace much of your manual step-length and speed calculation code while retaining the same spike-screening logic. It is still recommended to process each animal separately.
 
@@ -709,15 +710,15 @@ bind_rows(
 ```
 
 
-# 5. Position-Based Analyses
+# Position-Based Analyses
 
-The next steps will depend on your analytical goals. If you intend to conduct analyses compatible with or related to modeled utilization-distributions (UD's), then you can proceed to construct a UD. Popular methods include a dynamic brownian bridge (dBBMM), which is available through the `move` package. Alternatively, continuous time movement models are available in the ctmm package. In the manuscript we demonstrate both a UD from both `move::brownian.bridge.dyn()` and `ctmm::occurence()` (Fig. 1 and Fig. 5). We will not further demonstrate the use of these methods within this tutorial. Both a dBBMM and a CTMM can accommodate data that is relatively irregular in time, and can incorporate GPS error values, meaning further pre-processing may not be necessary. However, significant temporal irregularity and extreme error estimates can sometimes still present issues when creating these movement models. Online resources for these packages are abundant.
+The next steps will depend on your analytical goals. If you intend to conduct analyses compatible with or related to modeled utilization-distributions (UD's), then you can proceed to construct a UD. Popular methods include a dynamic brownian bridge (dBBMM), which is available through the `move` package. Alternatively, continuous time movement models are available in the ctmm package. In the manuscript we a occurrence distribution from both and `ctmm::occurence()` (Fig. 5 and Fig. 6). We will not further demonstrate the use of these methods within this tutorial. Both a dBBMM and a CTMM can accommodate data that is relatively irregular in time, and can incorporate GPS error values, meaning further pre-processing may not be necessary. However, significant temporal irregularity and extreme error estimates can sometimes still present issues when creating these movement models. Online resources for these packages are abundant.
 
 For conventional point- and step-based movement/distribution analyses, it is recommended to filter out points with high error potential. Some point- and step-based analyses can accommodate slight to moderate temporal irregularity. However, it is still recommended to mitigate irregularity, because it often represented biased underlying sampling process in VF collars, such as more frequent fixrate near virtual boundaries, or less frequent fixrate in parts of the pasture with poor connectivity. 
 
-## 5.1 Filter positions with high error potential
+## Filter positions with high error potential
 
-Apply appropriate accuracy thresholds, which should be done after examining their distributions. Here we use horizontal accuracy as an example uncertainty metric in meters, not the same as HDOP. These simulated values are mostly 1–5 m, so the illustrative 10-m threshold removes few or no points. In actual deployments, quality filtering can be spatially biased if accuracy changes near VF boundaries. See manuscript (Fig. 5) for more information.
+Apply appropriate accuracy thresholds, which should be done after examining their distributions. Here we use horizontal accuracy as an example uncertainty metric in meters, not the same as HDOP. These simulated values are mostly 1–5 m, so the illustrative 10-m threshold removes few or no points. In actual deployments, quality filtering can be spatially biased if accuracy changes near VF boundaries. See manuscript for more information.
 
 ```{r accuracy-screen}
 accuracy_limit_m <- 10 # Example GPS horizontal-error threshold (not a universal recommendation)
@@ -736,11 +737,11 @@ ms_positions_clean <- ms_positions %>%
 # of rejected fixes against VF boundaries and landscape.
 ```
 
-## 5.2 Ensure data are temporally uniform?
+## Ensure data are temporally uniform?
 
 Recheck fix intervals **after cleaning**. If fix intervals appear irregular, compare fix intervals of dataset before and after quality filtering, but after removal of likely duplicates. It is important to do so with pre- and post-filtered datasets, because irregularity can result from either aggressive cleaning/filtering, or from an irregular fix generating process. Ultimately, an attempt to mitigate temporal irregularity should be guided by both intended analyses, temporal resolution of those analyses, and the severity of irregularity. Genuinely reported GPS fix timestamps, especially those with second-level resolution, can be expected to have some degree of irregularity. Rare and minor irregularity is typically not problematic. Moderate to large datasets in which GPS fixes have perfect, second-level uniformity, are suspicious, and may indicate that position timestamps were artificially standardized after collection.
 
-Irregular fix generating processes could result from a few underlying differences, and resemble one of three fixrate distributions, each with distinct analytical implications. In the first scenario, the fixrate distribution will likelypeak at the programmed/default fixrate, and have a left tail but no right tail, indicating fixes sometimes occur more frequently than expected but never (or very rarely) less frequently. As we alluded to in section *4.1.4*, this likely occurs because more frequent fixes result from VF interactions (i.e., cue-associated positions). If so, removing cue messages while leaving routine position updates, can regularize data (only applicable for message-separated datasets). If isolating and removing cue-associated positions is not possible, such as with time-binned data, or doing so does not fix the irregularity, another condition such as animal activity level may influence fixrate. In this case, re-sampling along a uniform time interval (similar to the default fixrate) is the recommended approach.
+Irregular fix generating processes could result from a few underlying differences, and resemble one of three fixrate distributions, each with distinct analytical implications. In the first scenario, the fixrate distribution will likelypeak at the programmed/default fixrate, and have a left tail but no right tail, indicating fixes sometimes occur more frequently than expected but never (or very rarely) less frequently. As we alluded to in section on inspecing GPS fix intervals, this likely occurs because more frequent fixes result from VF interactions (i.e., cue-associated positions). If so, removing cue messages while leaving routine position updates, can regularize data (only applicable for message-separated datasets). If isolating and removing cue-associated positions is not possible, such as with time-binned data, or doing so does not fix the irregularity, another condition such as animal activity level may influence fixrate. In this case, re-sampling along a uniform time interval (similar to the default fixrate) is the recommended approach.
 
 In the second scenario, the fixrate distribution will peak at the programmed/default fixrate, and have a right tail but no left tail, indicating fixes sometimes occur less frequently than expected but never (or very rarely) more frequently. As we show in Fig. 1 of the manuscript, this could occur due to connectivity or data transmission issues. It could also occur if devices reduce fixrates for inactive animals or animals not near the VF. In this case, removing data, either through omitting cue messages or re-sampling, will not improve gaps in the data.
 
@@ -766,7 +767,7 @@ ms_positions_15m <- ms_positions_clean %>%
 tibble::tibble(n_fixes = nrow(ms_positions_15m))
 ```
 
-### 5.2.1 Alternate re-sampling with `atlastools` and `amt`?
+### Alternate re-sampling with `atlastools` and `amt`?
 
 The `atlastools` package is optimized for high throughput data with high temporal resolution. Thus, its functionality is aimed at either subsampling (retaining only one observed position within uniform time intervals that ordinarily contain multiple positions) or aggregation (modeling a new position that is representative of each time interval, such as by averaging all the points within that interval). However, for virtual fence data, temporal irregularity, rather than consistently short intervals is the primary challenge. In this case `atl_thin_data()` will often fail with the error `thin_data: diff time < interval asked!`, indicating that gaps in the data greater than the resampling interval exist.
 
@@ -806,12 +807,12 @@ amt::summarize_sampling_rate_many(
   time_unit = "min")
 ```
 
-## 5.3 Virtual fence analyses
+## Virtual fence analyses
 
 For spatial analyses, reference each fix against the **virtual pasture active at that time**. Our example has one pasture throughout the study. Some VF systems do not allow for exporting of virtual pasture polygons, in which case manual geo-referencing may be necessary. Other manufactures include a .csv of all used virtual pastures along with primary data export. These will need to be converted to spatial polygons. After this, join positions to a timestamped pasture history before spatial calculations. 
 
 
-### 5.3.1 Virtual fence effectiveness (containment)
+### Virtual fence effectiveness (containment)
 
 Containment is the proportion of **observed, retained fixes** inside the designated pasture, not necessarily the exact fraction of elapsed time inside, but with proper data cleaning, filtering, and pre-processing, it should be similar. Here we include boundary points as inside using `st_intersects()`. We aggregate by animal and day and preserve days with zero *outside* points. **Do not define a day with no GPS observations as having zero containment**; its containment is unknown. We use the re-sampled message-separated dataset only, but these steps will be the same for both.
 
@@ -832,7 +833,7 @@ ms_containment_daily <- ms_containment_points %>%
 print(ms_containment_daily)
 ```
 
-### 5.3.2 Proximity to the virtual fence
+### Proximity to the virtual fence
 
 Calculate distance from each observed fix to the pasture boundary. Here, we classify a point as boundary-proximal when it is **inside** the pasture and no more than 5 m from the boundary. The 5-m threshold is illustrative and should be evaluated relative to GPS uncertainty, collar cue-zone definitions, and study goals. This reflects  proportion of **observed, retained fixes** near the VF, not necessarily the exact fraction of elapsed time proximal to the VF, but with proper data cleaning, filtering, and pre-processing, it should be similar. We aggregate by animal and day. We use the re-sampled message-separated dataset only, but these steps will be the same for both. A similar and potentially more robust analysis can be conducted while accounting for other covariates by performing an RSF, and defining the VF-proximal zone as a binary covariate.
 
@@ -856,7 +857,7 @@ ms_boundary_daily <- ms_boundary_points %>%
 print(ms_boundary_daily)
 ```
 
-## 5.4 Exploring other analyses
+## Exploring other analyses
 
 The manuscript also describes other responses that can be derived from collar data. These require further processing, additional assumptions, or covariates, and are **not implemented** in this introductory tutorial:
 
